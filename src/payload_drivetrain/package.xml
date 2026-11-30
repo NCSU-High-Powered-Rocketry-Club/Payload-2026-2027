@@ -3,12 +3,14 @@
 <package format="3">
   <name>payload_drivetrain</name>
   <version>0.1.0</version>
-  <description>Arcade drive drivetrain node for the Payload rover.</description>
+  <description>Arcade drive and wheel encoder feedback for the Payload rover.</description>
   <maintainer email="todo@example.com">NCSU High Powered Rocketry Club</maintainer>
   <license>MIT</license>
 
   <depend>rclpy</depend>
+  <depend>rcl_interfaces</depend>
   <depend>sensor_msgs</depend>
+  <exec_depend>python3-smbus2</exec_depend>
 
   <test_depend>python3-pytest</test_depend>
 

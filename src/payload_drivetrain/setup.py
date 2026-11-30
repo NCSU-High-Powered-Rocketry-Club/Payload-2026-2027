@@ -14,7 +14,7 @@ setup(
     zip_safe=True,
     maintainer="NCSU High Powered Rocketry Club",
     maintainer_email="todo@example.com",
-    description="Arcade drive drivetrain node for the Payload rover.",
+    description="Arcade drive and wheel encoder feedback for the Payload rover.",
     license="MIT",
     entry_points={
         "console_scripts": [
