@@ -19,9 +19,9 @@ def generate_launch_description() -> LaunchDescription:
                 description="Enable drivetrain encoder polling after configuring its wiring.",
             ),
             Node(
-                package="joy",
-                executable="joy_node",
-                name="joy_node",
+                package="joy_linux",
+                executable="joy_linux_node",
+                name="joy_linux_node",
                 parameters=[f"{config}/joy.yaml"],
             ),
             Node(
