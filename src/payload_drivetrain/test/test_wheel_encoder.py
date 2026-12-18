@@ -71,16 +71,15 @@ def test_counter_reports_register_mismatch():
 def test_failed_group_poll_preserves_previous_sample(buses):
     left = WheelEncoder(WheelEncoderConfig("left", 1, 0x70, 400), buses)
     right = WheelEncoder(WheelEncoderConfig("right", 1, 0x71, 200, -1), buses)
-    wheels = (left, right)
     with (
         patch.object(LS7866C, "read_count_raw", side_effect=[100, 800, 200, OSError(), 500, 700]),
         patch.object(wheel_encoder, "monotonic", side_effect=[0, 0, 0.25, 0.5, 0.5]),
     ):
-        assert WheelEncoder.poll_all(wheels)
-        assert not WheelEncoder.poll_all(wheels)
+        assert WheelEncoder.poll_all(left, right)
+        assert not WheelEncoder.poll_all(left, right)
         assert left.get_position() == 0.0
         assert right.get_velocity() is None
-        assert WheelEncoder.poll_all(wheels)
+        assert WheelEncoder.poll_all(left, right)
 
     assert left.get_position() == pytest.approx(tau)
     assert left.get_velocity() == pytest.approx(2 * tau)

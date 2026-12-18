@@ -1,4 +1,14 @@
-"""Pure arcade drive math, kept free of ROS so it is trivially unit-testable."""
+"""Joystick and motor calculations for the drivetrain."""
+
+
+def deadband(value: float, threshold: float) -> float:
+    """Ignore joystick movement below the threshold in either direction."""
+    return 0.0 if abs(value) < threshold else value
+
+
+def invert(speed: int, inverted: bool) -> int:
+    """Reverse the speed for a motor mounted in the opposite direction."""
+    return -speed if inverted else speed
 
 
 def arcade_drive(throttle: float, turn: float) -> tuple[float, float]:

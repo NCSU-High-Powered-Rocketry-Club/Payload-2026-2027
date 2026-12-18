@@ -49,7 +49,10 @@ def test_four_independent_encoders_and_shared_buses(hardware, make_node):
     front, back = hardware
     front.__enter__.return_value.open.assert_called_once_with(3)
     back.__enter__.return_value.open.assert_called_once_with(1)
-    assert len(set(node._encoders)) == 4
+    assert node._front_left_encoder.joint_name == "front_left_wheel_joint"
+    assert node._front_right_encoder.joint_name == "front_right_wheel_joint"
+    assert node._back_left_encoder.joint_name == "back_left_wheel_joint"
+    assert node._back_right_encoder.joint_name == "back_right_wheel_joint"
     assert LS7866C.configure.call_count == 4
 
     publisher = Mock()
@@ -86,21 +89,21 @@ def test_four_independent_encoders_and_shared_buses(hardware, make_node):
 def test_register_mismatch_disables_feedback(hardware, make_node):
     LS7866C.configure.return_value = False
     node = make_node()
-    assert not node._encoders
+    assert node._joint_state_publisher is None
     hardware[0].__exit__.assert_called_once()
 
 
 def test_disabled_feedback_leaves_buses_closed(monkeypatch, make_node):
     monkeypatch.setattr(constants, "DEFAULT_ENABLE_ENCODERS", False)
     node = make_node()
-    assert not node._encoders
+    assert node._joint_state_publisher is None
     wheel_encoder.SMBus.assert_not_called()
 
 
 def test_missing_i2c_support_leaves_feedback_disabled(monkeypatch, make_node):
     monkeypatch.setattr(wheel_encoder, "SMBus", None)
     node = make_node()
-    assert not node._encoders
+    assert node._joint_state_publisher is None
 
 
 def test_shutdown_closes_each_shared_bus_once(hardware):
@@ -113,7 +116,7 @@ def test_shutdown_closes_each_shared_bus_once(hardware):
 def test_configuration_failure_closes_all_buses_and_keeps_drive_available(hardware, make_node):
     LS7866C.configure.side_effect = [True, True, OSError("NACK"), True]
     node = make_node()
-    assert not node._encoders
+    assert node._joint_state_publisher is None
     for bus in hardware:
         bus.__exit__.assert_called_once()
     node._set_motor_outputs(0.5, 0.5)

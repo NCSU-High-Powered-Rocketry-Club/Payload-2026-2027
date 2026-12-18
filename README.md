@@ -24,8 +24,9 @@ The node shares one I²C connection per bus and publishes the wheels together in
 front-left, front-right, back-left, back-right order. If a read fails, the node
 skips that poll and measures the next interval from the last complete sample.
 
-Use `encoder.poll()` for a single wheel or `WheelEncoder.poll_all(encoders)` for
-a synchronized sample. Both return `True` on success. `get_position()` and
+Use `encoder.poll()` for a single wheel or pass the wheels individually to
+`WheelEncoder.poll_all(front_left, front_right, back_left, back_right)` for a
+synchronized sample. Both return `True` on success. `get_position()` and
 `get_velocity()` read the cached sample without additional I²C transactions.
 Velocity is `None` until the second successful poll.
 

@@ -11,7 +11,7 @@ from rclpy.node import Node
 from sensor_msgs.msg import JointState, Joy
 
 from payload_drivetrain import constants
-from payload_drivetrain.arcade import arcade_drive
+from payload_drivetrain.utils import arcade_drive, deadband, invert
 from payload_drivetrain.wheel_encoder import EncoderBuses, WheelEncoder
 
 
@@ -36,7 +36,7 @@ class DrivetrainNode(Node):
             bus=constants.BACK_MOTORON_BUS, address=constants.MOTORON_I2C_ADDRESS
         )
         self._encoder_buses = EncoderBuses()
-        self._encoders: tuple[WheelEncoder, ...] = ()
+        self._joint_state_publisher = None
 
         # Release hardware if startup fails before the executor takes ownership.
         with ExitStack() as startup:
@@ -77,19 +77,22 @@ class DrivetrainNode(Node):
             return
 
         buses = self._encoder_buses
-        encoders = (
-            WheelEncoder(constants.FRONT_LEFT_ENCODER, buses),
-            WheelEncoder(constants.FRONT_RIGHT_ENCODER, buses),
-            WheelEncoder(constants.BACK_LEFT_ENCODER, buses),
-            WheelEncoder(constants.BACK_RIGHT_ENCODER, buses),
-        )
-        for encoder in encoders:
-            if encoder.startup_error:
-                self.get_logger().error(encoder.startup_error)
-                buses.close()
-                return
+        self._front_left_encoder = WheelEncoder(constants.FRONT_LEFT_ENCODER, buses)
+        self._front_right_encoder = WheelEncoder(constants.FRONT_RIGHT_ENCODER, buses)
+        self._back_left_encoder = WheelEncoder(constants.BACK_LEFT_ENCODER, buses)
+        self._back_right_encoder = WheelEncoder(constants.BACK_RIGHT_ENCODER, buses)
 
-        self._encoders = encoders
+        startup_error = (
+            self._front_left_encoder.startup_error
+            or self._front_right_encoder.startup_error
+            or self._back_left_encoder.startup_error
+            or self._back_right_encoder.startup_error
+        )
+        if startup_error:
+            self.get_logger().error(startup_error)
+            buses.close()
+            return
+
         self._joint_state_publisher = self.create_publisher(
             JointState, "joint_states", constants.TOPIC_QUEUE_DEPTH
         )
@@ -100,7 +103,12 @@ class DrivetrainNode(Node):
         )
 
     def _poll_encoders(self) -> None:
-        if not WheelEncoder.poll_all(self._encoders):
+        if not WheelEncoder.poll_all(
+            self._front_left_encoder,
+            self._front_right_encoder,
+            self._back_left_encoder,
+            self._back_right_encoder,
+        ):
             self.get_logger().warning(
                 "Encoder read failed. Skipping this sample.",
                 throttle_duration_sec=constants.WARNING_THROTTLE_SEC,
@@ -109,13 +117,19 @@ class DrivetrainNode(Node):
 
         msg = JointState()
         msg.header.stamp = self.get_clock().now().to_msg()
-        for encoder in self._encoders:
-            msg.name.append(encoder.joint_name)
-            msg.position.append(encoder.get_position())
-            velocity = encoder.get_velocity()
-            if velocity is not None:
-                msg.velocity.append(velocity)
+        self._append_wheel_state(msg, self._front_left_encoder)
+        self._append_wheel_state(msg, self._front_right_encoder)
+        self._append_wheel_state(msg, self._back_left_encoder)
+        self._append_wheel_state(msg, self._back_right_encoder)
         self._joint_state_publisher.publish(msg)
+
+    @staticmethod
+    def _append_wheel_state(msg: JointState, encoder: WheelEncoder) -> None:
+        msg.name.append(encoder.joint_name)
+        msg.position.append(encoder.get_position())
+        velocity = encoder.get_velocity()
+        if velocity is not None:
+            msg.velocity.append(velocity)
 
     def _on_joy(self, msg: Joy) -> None:
         if max(self._throttle_axis, self._turn_axis) >= len(msg.axes):
@@ -126,25 +140,18 @@ class DrivetrainNode(Node):
             return
 
         self._last_joy_time = self.get_clock().now()
-        throttle = self._apply_deadband(msg.axes[self._throttle_axis])
-        turn = self._apply_deadband(msg.axes[self._turn_axis])
+        throttle = deadband(msg.axes[self._throttle_axis], self._deadband)
+        turn = deadband(msg.axes[self._turn_axis], self._deadband)
         left, right = arcade_drive(throttle, turn)
         self._set_motor_outputs(left, right)
-
-    def _apply_deadband(self, value: float) -> float:
-        return 0.0 if abs(value) < self._deadband else value
-
-    @staticmethod
-    def _apply_inversion(speed: int, invert: bool) -> int:
-        return -speed if invert else speed
 
     def _set_motor_outputs(self, left: float, right: float) -> None:
         left_speed = round(left * self._max_speed)
         right_speed = round(right * self._max_speed)
-        front_left = self._apply_inversion(left_speed, constants.INVERT_FRONT_LEFT)
-        front_right = self._apply_inversion(right_speed, constants.INVERT_FRONT_RIGHT)
-        back_left = self._apply_inversion(left_speed, constants.INVERT_BACK_LEFT)
-        back_right = self._apply_inversion(right_speed, constants.INVERT_BACK_RIGHT)
+        front_left = invert(left_speed, constants.INVERT_FRONT_LEFT)
+        front_right = invert(right_speed, constants.INVERT_FRONT_RIGHT)
+        back_left = invert(left_speed, constants.INVERT_BACK_LEFT)
+        back_right = invert(right_speed, constants.INVERT_BACK_RIGHT)
 
         self._front_mc.set_speed(constants.LEFT_MOTOR_CHANNEL, front_left)
         self._front_mc.set_speed(constants.RIGHT_MOTOR_CHANNEL, front_right)

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
 from contextlib import ExitStack
 from math import tau
 from time import monotonic
@@ -59,10 +58,10 @@ class WheelEncoder:
 
     def poll(self) -> bool:
         """Update this wheel from one counter read."""
-        return self.poll_all((self,))
+        return self.poll_all(self)
 
     @staticmethod
-    def poll_all(encoders: Sequence[WheelEncoder]) -> bool:
+    def poll_all(*encoders: WheelEncoder) -> bool:
         """Read every counter before committing a sample at the midpoint of the poll."""
         start = monotonic()
         try:
