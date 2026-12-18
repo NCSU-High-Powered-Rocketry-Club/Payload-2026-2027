@@ -2,22 +2,18 @@
 
 from ament_index_python.packages import get_package_share_directory
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument
-from launch.substitutions import LaunchConfiguration
 from launch_ros.actions import Node
-from launch_ros.parameter_descriptions import ParameterValue
 
 
 def generate_launch_description() -> LaunchDescription:
-    """Build the launch description."""
+    """Configure the nodes for Xbox teleoperation.
+
+    Returns:
+        Launch description for the joystick and drivetrain nodes.
+    """
     config = get_package_share_directory("payload_bringup") + "/config"
     return LaunchDescription(
         [
-            DeclareLaunchArgument(
-                "enable_encoders",
-                default_value="false",
-                description="Enable drivetrain encoder polling after configuring its wiring.",
-            ),
             Node(
                 package="joy_linux",
                 executable="joy_linux_node",
@@ -28,14 +24,6 @@ def generate_launch_description() -> LaunchDescription:
                 package="payload_drivetrain",
                 executable="drivetrain_node",
                 name="drivetrain",
-                parameters=[
-                    f"{config}/drivetrain.yaml",
-                    {
-                        "enable_encoders": ParameterValue(
-                            LaunchConfiguration("enable_encoders"), value_type=bool
-                        )
-                    },
-                ],
             ),
         ]
     )

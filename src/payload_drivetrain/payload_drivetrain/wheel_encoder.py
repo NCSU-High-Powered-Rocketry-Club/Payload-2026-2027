@@ -11,33 +11,19 @@ from payload_drivetrain.drivers import SMBus
 from payload_drivetrain.drivers.ls7866c import LS7866C
 
 
-class EncoderBuses:
-    """Share one I2C connection per bus for the lifetime of a drivetrain."""
-
-    def __init__(self) -> None:
-        """Open connections only when an encoder needs them."""
-        self._buses: dict[int, SMBus] = {}
-        self._resources = ExitStack()
-
-    def get(self, number: int) -> SMBus:
-        """Return the open connection for this bus number."""
-        if number not in self._buses:
-            bus = self._resources.enter_context(SMBus())
-            bus.open(number)
-            self._buses[number] = bus
-        return self._buses[number]
-
-    def close(self) -> None:
-        """Release all open bus handles."""
-        self._resources.close()
-        self._buses.clear()
-
-
 class WheelEncoder:
     """Track one wheel relative to its first successful poll."""
 
-    def __init__(self, config: WheelEncoderConfig, buses: EncoderBuses) -> None:
-        """Connect and configure this wheel's LS7866C."""
+    def __init__(
+        self, config: WheelEncoderConfig, buses: dict[int, SMBus], bus_resources: ExitStack
+    ) -> None:
+        """Connect and configure this wheel's LS7866C.
+
+        Args:
+            config: Wiring and calibration for this wheel.
+            buses: Open I²C connections keyed by bus number and shared by the wheels.
+            bus_resources: Exit stack that closes the shared connections.
+        """
         self.joint_name = config.joint_name
         self.startup_error: str | None = None
         if SMBus is None:
@@ -50,31 +36,30 @@ class WheelEncoder:
         self._total_counts = 0
         self._velocity: float | None = None
         try:
-            self._counter = LS7866C(buses.get(config.bus), address=config.address)
+            if config.bus not in buses:
+                bus = bus_resources.enter_context(SMBus())
+                bus.open(config.bus)
+                buses[config.bus] = bus
+            self._counter = LS7866C(buses[config.bus], address=config.address)
             if not self._counter.configure():
                 self.startup_error = f"Register readback failed for {self.joint_name}"
         except OSError as error:
             self.startup_error = f"Could not configure {self.joint_name}: {error}"
 
     def poll(self) -> bool:
-        """Update this wheel from one counter read."""
-        return self.poll_all(self)
+        """Update this wheel from one counter read.
 
-    @staticmethod
-    def poll_all(*encoders: WheelEncoder) -> bool:
-        """Read every counter before committing a sample at the midpoint of the poll."""
+        Returns:
+            True on success or False if the read fails and the sample stays unchanged.
+        """
         start = monotonic()
         try:
-            counts = [encoder._counter.read_count_raw() for encoder in encoders]
+            raw = self._counter.read_count_raw()
         except OSError:
             return False
 
+        # Approximate the sample time using the midpoint of the I²C transaction.
         sample_time = (start + monotonic()) / 2
-        for encoder, raw in zip(encoders, counts, strict=True):
-            encoder._update(raw, sample_time)
-        return True
-
-    def _update(self, raw: int, sample_time: float) -> None:
         if self._last_raw is not None and self._last_time is not None:
             delta = self._counter.delta(raw, self._last_raw)
             self._total_counts += delta
@@ -82,11 +67,20 @@ class WheelEncoder:
             self._velocity = delta * self._radians_per_count / elapsed if elapsed else None
         self._last_raw = raw
         self._last_time = sample_time
+        return True
 
     def get_position(self) -> float:
-        """Return the angle in radians since the first poll."""
+        """Read the cached wheel position.
+
+        Returns:
+            Angle in radians relative to the first successful poll.
+        """
         return self._total_counts * self._radians_per_count
 
     def get_velocity(self) -> float | None:
-        """Return average rad/s, or None until two samples are available."""
+        """Read the cached wheel velocity.
+
+        Returns:
+            Average angular velocity in rad/s, or None without two timed samples.
+        """
         return self._velocity

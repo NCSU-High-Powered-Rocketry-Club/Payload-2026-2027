@@ -1,4 +1,4 @@
-"""Hardware wiring and operating defaults for the Payload rover drivetrain."""
+"""Hardware wiring and operating settings for the Payload rover drivetrain."""
 
 from dataclasses import dataclass
 
@@ -14,15 +14,15 @@ INVERT_BACK_RIGHT = True
 MOTORON_MAX_ACCELERATION = 200
 MOTORON_MAX_DECELERATION = 300
 
-DEFAULT_THROTTLE_AXIS = 1
-DEFAULT_TURN_AXIS = 3
-DEFAULT_DEADBAND = 0.05
-DEFAULT_MAX_SPEED = 800
+THROTTLE_AXIS = 1  # Left stick Y
+TURN_AXIS = 3  # Right stick X
+DEADBAND = 0.05
+MAX_SPEED = 800
 JOY_TIMEOUT_SEC = 0.5
 JOY_WATCHDOG_PERIOD_SEC = 0.1
 
-DEFAULT_ENABLE_ENCODERS = False
-DEFAULT_ENCODER_POLL_RATE_HZ = 25.0
+ENABLE_ENCODERS = False
+ENCODER_POLL_RATE_HZ = 25.0
 WARNING_THROTTLE_SEC = 5.0
 TOPIC_QUEUE_DEPTH = 10
 EXECUTOR_THREADS = 2

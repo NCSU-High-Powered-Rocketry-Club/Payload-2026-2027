@@ -4,15 +4,15 @@ from contextlib import ExitStack
 
 import motoron
 import rclpy
-from rcl_interfaces.msg import ParameterDescriptor
 from rclpy.callback_groups import MutuallyExclusiveCallbackGroup
 from rclpy.executors import ExternalShutdownException, MultiThreadedExecutor
 from rclpy.node import Node
 from sensor_msgs.msg import JointState, Joy
 
 from payload_drivetrain import constants
+from payload_drivetrain.drivers import SMBus
 from payload_drivetrain.utils import arcade_drive, deadband, invert
-from payload_drivetrain.wheel_encoder import EncoderBuses, WheelEncoder
+from payload_drivetrain.wheel_encoder import WheelEncoder
 
 
 class DrivetrainNode(Node):
@@ -21,12 +21,6 @@ class DrivetrainNode(Node):
     def __init__(self) -> None:
         """Set up joystick control and optional wheel encoder feedback."""
         super().__init__("drivetrain")
-        self._throttle_axis = self.declare_parameter(
-            "throttle_axis", constants.DEFAULT_THROTTLE_AXIS
-        ).value
-        self._turn_axis = self.declare_parameter("turn_axis", constants.DEFAULT_TURN_AXIS).value
-        self._deadband = self.declare_parameter("deadband", constants.DEFAULT_DEADBAND).value
-        self._max_speed = self.declare_parameter("max_speed", constants.DEFAULT_MAX_SPEED).value
         self._last_joy_time = None
 
         self._front_mc = motoron.MotoronI2C(
@@ -35,7 +29,8 @@ class DrivetrainNode(Node):
         self._back_mc = motoron.MotoronI2C(
             bus=constants.BACK_MOTORON_BUS, address=constants.MOTORON_I2C_ADDRESS
         )
-        self._encoder_buses = EncoderBuses()
+        self._encoder_buses: dict[int, SMBus] = {}
+        self._encoder_resources = ExitStack()
         self._joint_state_publisher = None
 
         # Release hardware if startup fails before the executor takes ownership.
@@ -54,7 +49,8 @@ class DrivetrainNode(Node):
 
             self.create_subscription(Joy, "joy", self._on_joy, constants.TOPIC_QUEUE_DEPTH)
             self.create_timer(constants.JOY_WATCHDOG_PERIOD_SEC, self._check_joy_timeout)
-            self._start_encoders()
+            if constants.ENABLE_ENCODERS:
+                self._start_encoders()
             startup.pop_all()
 
         self.get_logger().info(
@@ -63,24 +59,20 @@ class DrivetrainNode(Node):
         )
 
     def _start_encoders(self) -> None:
-        enabled = self.declare_parameter(
-            "enable_encoders",
-            constants.DEFAULT_ENABLE_ENCODERS,
-            descriptor=ParameterDescriptor(read_only=True),
-        ).value
-        poll_rate = self.declare_parameter(
-            "poll_rate_hz",
-            constants.DEFAULT_ENCODER_POLL_RATE_HZ,
-            descriptor=ParameterDescriptor(read_only=True),
-        ).value
-        if not enabled:
-            return
-
-        buses = self._encoder_buses
-        self._front_left_encoder = WheelEncoder(constants.FRONT_LEFT_ENCODER, buses)
-        self._front_right_encoder = WheelEncoder(constants.FRONT_RIGHT_ENCODER, buses)
-        self._back_left_encoder = WheelEncoder(constants.BACK_LEFT_ENCODER, buses)
-        self._back_right_encoder = WheelEncoder(constants.BACK_RIGHT_ENCODER, buses)
+        """Configure the four encoders and schedule their feedback."""
+        self._encoder_resources.callback(self._encoder_buses.clear)
+        self._front_left_encoder = WheelEncoder(
+            constants.FRONT_LEFT_ENCODER, self._encoder_buses, self._encoder_resources
+        )
+        self._front_right_encoder = WheelEncoder(
+            constants.FRONT_RIGHT_ENCODER, self._encoder_buses, self._encoder_resources
+        )
+        self._back_left_encoder = WheelEncoder(
+            constants.BACK_LEFT_ENCODER, self._encoder_buses, self._encoder_resources
+        )
+        self._back_right_encoder = WheelEncoder(
+            constants.BACK_RIGHT_ENCODER, self._encoder_buses, self._encoder_resources
+        )
 
         startup_error = (
             self._front_left_encoder.startup_error
@@ -90,7 +82,7 @@ class DrivetrainNode(Node):
         )
         if startup_error:
             self.get_logger().error(startup_error)
-            buses.close()
+            self._encoder_resources.close()
             return
 
         self._joint_state_publisher = self.create_publisher(
@@ -99,16 +91,22 @@ class DrivetrainNode(Node):
         # Let the watchdog and joystick run while the encoders wait on I2C.
         self._encoder_callback_group = MutuallyExclusiveCallbackGroup()
         self.create_timer(
-            1.0 / poll_rate, self._poll_encoders, callback_group=self._encoder_callback_group
+            1.0 / constants.ENCODER_POLL_RATE_HZ,
+            self._poll_encoders,
+            callback_group=self._encoder_callback_group,
         )
 
     def _poll_encoders(self) -> None:
-        if not WheelEncoder.poll_all(
+        """Poll each wheel and publish feedback when all four reads succeed."""
+        encoders = (
             self._front_left_encoder,
             self._front_right_encoder,
             self._back_left_encoder,
             self._back_right_encoder,
-        ):
+        )
+        # Attempt every read so one failed wheel does not delay another wheel's sample.
+        poll_results = [encoder.poll() for encoder in encoders]
+        if not all(poll_results):
             self.get_logger().warning(
                 "Encoder read failed. Skipping this sample.",
                 throttle_duration_sec=constants.WARNING_THROTTLE_SEC,
@@ -117,22 +115,21 @@ class DrivetrainNode(Node):
 
         msg = JointState()
         msg.header.stamp = self.get_clock().now().to_msg()
-        self._append_wheel_state(msg, self._front_left_encoder)
-        self._append_wheel_state(msg, self._front_right_encoder)
-        self._append_wheel_state(msg, self._back_left_encoder)
-        self._append_wheel_state(msg, self._back_right_encoder)
+        msg.name = [encoder.joint_name for encoder in encoders]
+        msg.position = [encoder.get_position() for encoder in encoders]
+        velocities = [encoder.get_velocity() for encoder in encoders]
+        # JointState requires an empty velocity array or one entry per joint.
+        if None not in velocities:
+            msg.velocity = velocities
         self._joint_state_publisher.publish(msg)
 
-    @staticmethod
-    def _append_wheel_state(msg: JointState, encoder: WheelEncoder) -> None:
-        msg.name.append(encoder.joint_name)
-        msg.position.append(encoder.get_position())
-        velocity = encoder.get_velocity()
-        if velocity is not None:
-            msg.velocity.append(velocity)
-
     def _on_joy(self, msg: Joy) -> None:
-        if max(self._throttle_axis, self._turn_axis) >= len(msg.axes):
+        """Convert joystick input into commands for both motor controllers.
+
+        Args:
+            msg: Joystick message containing the throttle and turn axes.
+        """
+        if max(constants.THROTTLE_AXIS, constants.TURN_AXIS) >= len(msg.axes):
             self.get_logger().warning(
                 "Joy message has too few axes",
                 throttle_duration_sec=constants.WARNING_THROTTLE_SEC,
@@ -140,14 +137,20 @@ class DrivetrainNode(Node):
             return
 
         self._last_joy_time = self.get_clock().now()
-        throttle = deadband(msg.axes[self._throttle_axis], self._deadband)
-        turn = deadband(msg.axes[self._turn_axis], self._deadband)
+        throttle = deadband(msg.axes[constants.THROTTLE_AXIS], constants.DEADBAND)
+        turn = deadband(msg.axes[constants.TURN_AXIS], constants.DEADBAND)
         left, right = arcade_drive(throttle, turn)
         self._set_motor_outputs(left, right)
 
     def _set_motor_outputs(self, left: float, right: float) -> None:
-        left_speed = round(left * self._max_speed)
-        right_speed = round(right * self._max_speed)
+        """Scale and send a drive command to all four motors.
+
+        Args:
+            left: Normalized left-side command from -1 to 1.
+            right: Normalized right-side command from -1 to 1.
+        """
+        left_speed = round(left * constants.MAX_SPEED)
+        right_speed = round(right * constants.MAX_SPEED)
         front_left = invert(left_speed, constants.INVERT_FRONT_LEFT)
         front_right = invert(right_speed, constants.INVERT_FRONT_RIGHT)
         back_left = invert(left_speed, constants.INVERT_BACK_LEFT)
@@ -163,6 +166,7 @@ class DrivetrainNode(Node):
         )
 
     def _check_joy_timeout(self) -> None:
+        """Stop the motors when joystick messages stop arriving."""
         if self._last_joy_time is None:
             return
 
@@ -176,7 +180,7 @@ class DrivetrainNode(Node):
         """Stop the motors and release the encoder buses and ROS entities."""
         with ExitStack() as cleanup:
             cleanup.callback(super().destroy_node)
-            cleanup.callback(self._encoder_buses.close)
+            cleanup.callback(self._encoder_resources.close)
             self._set_motor_outputs(0.0, 0.0)
 
 
