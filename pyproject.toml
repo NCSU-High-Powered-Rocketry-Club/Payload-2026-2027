@@ -22,6 +22,9 @@ extend-exclude = ["build", "install", "log"]
 select = ["E", "F", "W", "I", "N", "UP", "B", "SIM", "RUF", "D"]
 ignore = ["D100", "D104", "D203", "D213"]
 
+[tool.ruff.lint.isort]
+known-first-party = ["payload_bringup", "payload_drivetrain"]
+
 [tool.ruff.lint.per-file-ignores]
 "**/test/**" = ["D"]
 "**/setup.py" = ["D"]

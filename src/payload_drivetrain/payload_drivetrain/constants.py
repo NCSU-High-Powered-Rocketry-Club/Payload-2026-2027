@@ -21,10 +21,12 @@ DEFAULT_MAX_SPEED = 800
 JOY_TIMEOUT_SEC = 0.5
 JOY_WATCHDOG_PERIOD_SEC = 0.1
 
+DEFAULT_ENABLE_ENCODERS = False
 DEFAULT_ENCODER_POLL_RATE_HZ = 25.0
-ENCODER_QUADRATURE_MODE = "x4"
-ENCODER_COUNTER_BITS = 32
-ENCODER_WARNING_THROTTLE_SEC = 5.0
+WARNING_THROTTLE_SEC = 5.0
+TOPIC_QUEUE_DEPTH = 10
+EXECUTOR_THREADS = 2
+NANOSECONDS_PER_SECOND = 1_000_000_000
 
 
 @dataclass(frozen=True)
@@ -40,9 +42,7 @@ class WheelEncoderConfig:
 
 # Fill in each bus, address, and effective x4 count per wheel revolution.
 # Change direction to -1 if the raw count decreases when that wheel turns forward.
-WHEEL_ENCODERS = (
-    WheelEncoderConfig("front_left_wheel_joint"),
-    WheelEncoderConfig("front_right_wheel_joint"),
-    WheelEncoderConfig("back_left_wheel_joint"),
-    WheelEncoderConfig("back_right_wheel_joint"),
-)
+FRONT_LEFT_ENCODER = WheelEncoderConfig("front_left_wheel_joint")
+FRONT_RIGHT_ENCODER = WheelEncoderConfig("front_right_wheel_joint")
+BACK_LEFT_ENCODER = WheelEncoderConfig("back_left_wheel_joint")
+BACK_RIGHT_ENCODER = WheelEncoderConfig("back_right_wheel_joint")

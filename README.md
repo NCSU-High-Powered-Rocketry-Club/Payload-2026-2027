@@ -18,7 +18,18 @@ ros2 launch payload_bringup bringup.launch.py
 
 ## Wheel encoders
 
-Fill in the four `WHEEL_ENCODERS` entries in
+When feedback is enabled, `DrivetrainNode` creates one `WheelEncoder` per motor.
+Each wheel tracks its own position and velocity and owns one `LS7866C` counter.
+The node shares one I²C connection per bus and publishes the wheels together in
+front-left, front-right, back-left, back-right order. If a read fails, the node
+skips that poll and measures the next interval from the last complete sample.
+
+Use `encoder.poll()` for a single wheel or `WheelEncoder.poll_all(encoders)` for
+a synchronized sample. Both return `True` on success. `get_position()` and
+`get_velocity()` read the cached sample without additional I²C transactions.
+Velocity is `None` until the second successful poll.
+
+Fill in the four `WheelEncoderConfig` entries in
 [`constants.py`](src/payload_drivetrain/payload_drivetrain/constants.py) with the
 Linux I²C bus number, LS7866C address, and effective counts per wheel revolution.
 The count per revolution includes x4 decoding and any gearing between the
